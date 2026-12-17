@@ -1,0 +1,217 @@
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -12,4 +12,5 @@
+     <queries>
+         <package android:name="com.jawon.han.accessibility" />
++        <provider android:authorities="com.jawon.han.settings" />
+         <package android:name="com.selvashc.settingsprovider" />
+         <package android:name="com.selvashc.filemanager" />
+--- a/kotlin/dev/emassey0135/braillesense/braille/BrailleSettings.kt
++++ b/kotlin/dev/emassey0135/braillesense/braille/BrailleSettings.kt
+@@ -3,7 +3,13 @@
+ import android.content.Context
+ import android.net.Uri
++import android.os.Build
+ import dev.emassey0135.braillesense.reading.BrailleSigns
+ import dev.emassey0135.braillesense.reading.LineSettings
+ import dev.emassey0135.braillesense.reading.RolePlace
++
++internal fun settingsUri(model: String): String = when (model) {
++    "H632B", "H620B" -> "content://com.jawon.han.settings/han_settings"
++    else -> "content://com.selvashc.settingsprovider/braille_settings"
++}
+ 
+ /**
+@@ -83,5 +89,5 @@
+     public companion object {
+         /** The device's settings provider: Global Options, one row of name and value each. */
+-        public val URI: Uri = Uri.parse("content://com.selvashc.settingsprovider/braille_settings")
++        public val URI: Uri = Uri.parse(settingsUri(Build.MODEL))
+     }
+ 
+--- a/kotlin/dev/emassey0135/braillesense/braille/Louis.kt
++++ b/kotlin/dev/emassey0135/braillesense/braille/Louis.kt
+@@ -45,8 +45,7 @@
+     private const val COMPUTER_TABLE = "en-us-comp8.ctb"
+ 
+-    /** Copies the tables out of the assets, once per version: liblouis reads them as files. */
+-    public fun install(context: Context, version: String) {
++    public fun install(context: Context, version: String, selected: String) {
+         try {
+-            copyTables(context, version)
++            AstraTables.install(context, selected)
+         } finally {
+             installed.countDown()
+@@ -54,28 +53,14 @@
+     }
+ 
+-    private fun copyTables(context: Context, version: String) {
+-        val data = File(context.filesDir, "louis")
+-        val marker = File(data, ".installed-$version")
+-        if (!marker.exists()) {
+-            data.deleteRecursively()
+-            val target = File(data, "liblouis/tables")
+-            target.mkdirs()
+-            val assets = context.assets
+-            assets.list("louis/liblouis/tables").orEmpty().forEach { name ->
+-                assets.open("louis/liblouis/tables/$name").use { input ->
+-                    File(target, name).outputStream().use { input.copyTo(it) }
+-                }
+-            }
+-            marker.writeText(version)
+-        }
+-        setDataPath(data.absolutePath)
++    private fun <T> afterInstall(block: () -> T): T {
++        installed.await()
++        return synchronized(this, block)
+     }
+ 
+     /** A translator in the table [table] gives at the moment of each call, so a change of settings takes hold. */
+     public fun translator(table: () -> String): Translator = object : Translator {
+-        override fun translate(text: String, cursor: Int): Translated = synchronized(Louis) {
++        override fun translate(text: String, cursor: Int): Translated = afterInstall {
+             // The tables are copied out once, off the main thread; only the first line waits.
+-            installed.await()
+-            val result = translate(table(), text, cursor)
++            val result = translate(AstraTables.resolve(table()), text, cursor)
+             if (result != null) {
+                 Translated(result[0] as ByteArray, result[1] as IntArray, result[2] as IntArray)
+@@ -85,12 +70,10 @@
+         }
+ 
+-        override fun computer(text: String): ByteArray = synchronized(Louis) {
+-            installed.await()
++        override fun computer(text: String): ByteArray = afterInstall {
+             translate(COMPUTER_TABLE, text, -1)?.get(0) as ByteArray? ?: ByteArray(text.length)
+         }
+ 
+-        override fun back(cells: ByteArray): String? = synchronized(Louis) {
+-            installed.await()
+-            backTranslate(table(), cells)
++        override fun back(cells: ByteArray): String? = afterInstall {
++            backTranslate(AstraTables.resolve(table()), cells)
+         }
+     }
+--- a/kotlin/dev/emassey0135/braillesense/input/HanInputClient.kt
++++ b/kotlin/dev/emassey0135/braillesense/input/HanInputClient.kt
+@@ -8,7 +8,4 @@
+ 
+ private const val TAG = "BrailleSenseInput"
+-
+-/** The log tag each key is logged under in a debuggable build: `adb logcat -s BrailleSenseKeys`. */
+-public const val KEY_TAG: String = "BrailleSenseKeys"
+ 
+ /**
+@@ -30,6 +27,4 @@
+     @Volatile private var claimed = false
+ 
+-    /** Whether each chord the service hands over is logged as it came: in a debuggable build only, for finding what a key really sends. */
+-    private val logsKeys = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+ 
+     private val callback = object : IHanBrailleInputServiceCallback.Stub() {
+@@ -38,5 +33,4 @@
+         override fun onResponse(code: Int, value: Int, data: String?): Boolean {
+             val taken = claimed && keys(code, value, data)
+-            if (logsKeys) Log.i(KEY_TAG, "chord code=$code value=0x${Integer.toHexString(value)} data=$data taken=$taken")
+             return taken
+         }
+--- a/kotlin/dev/emassey0135/braillesense/session/BrailleSenseSession.kt
++++ b/kotlin/dev/emassey0135/braillesense/session/BrailleSenseSession.kt
+@@ -40,6 +40,4 @@
+     public val context: Context = activity.applicationContext
+ 
+-    /** Whether keys are logged as they come and as decoded (`input.KEY_TAG`): in a debuggable build only. */
+-    private val logsKeys = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+     private val main = Handler(Looper.getMainLooper())
+ 
+@@ -108,5 +106,4 @@
+     private val input = HanInputClient(context) { code, value, data ->
+         val key = Chords.decode(code, value, data, settings.eightDot, settings.doubleTapRoutes)
+-        if (logsKeys) android.util.Log.i(dev.emassey0135.braillesense.input.KEY_TAG, "decoded $key")
+         keys.deliver(key)
+     }
+@@ -135,5 +132,5 @@
+         context.contentResolver.registerContentObserver(BrailleSettings.URI, true, changed)
+         output.connect()
+-        Thread({ Louis.install(context, version) }, "louis-install").start()
++        Thread({ Louis.install(context, version, settings.tables) }, "louis-install").start()
+     }
+ 
+@@ -164,5 +161,4 @@
+      */
+     public fun keyEvent(event: KeyEvent): Boolean {
+-        if (logsKeys) android.util.Log.i(dev.emassey0135.braillesense.input.KEY_TAG, "key event code=${event.keyCode} scan=${event.scanCode} device=${event.deviceId} action=${event.action} repeat=${event.repeatCount}")
+         if (!claim.holding) return false
+         if (event.deviceId == -1 && event.scanCode != 0) return true
+--- a/kotlin/dev/emassey0135/braillesense/ui/BrailleSenseUi.kt
++++ b/kotlin/dev/emassey0135/braillesense/ui/BrailleSenseUi.kt
+@@ -62,4 +62,8 @@
+ ) {
+     private val editing = BoxEditing(translator, clipboard, echo, editWords)
++    private val secretEditing = BoxEditing(translator, object : Clipboard {
++        override fun text(): String? = null
++        override fun set(text: String?) {}
++    }, { Echo(false, false, false, echo().grade) }, editWords)
+     private val stack = ArrayList<Screen>()
+ 
+@@ -405,5 +409,7 @@
+             }
+         }
+-        when (val edited = editing.press(box, key, shows)) {
++        val masked = (current as? DialogFrame)?.secret == true
++        val editor = if (masked) secretEditing else editing
++        when (val edited = editor.press(box, key, shows)) {
+             Edited.NotTaken -> return false
+             is Edited.Taken -> told(current, edited)
+@@ -418,4 +424,8 @@
+         // The box's line on the cells, said only as the box says it.
+         show(moved = false, silent = true)
++        if ((current as? DialogFrame)?.secret == true) {
++            if (inKey) pendingLine = if (edited.changed) "Hidden" else null
++            return
++        }
+         edited.said?.let { if (inKey) pendingLine = it else display.say(it) }
+     }
+--- a/kotlin/dev/emassey0135/braillesense/ui/DialogFrame.kt
++++ b/kotlin/dev/emassey0135/braillesense/ui/DialogFrame.kt
+@@ -19,5 +19,5 @@
+      * while it is empty.
+      */
+-    public class Line(key: String, label: String, public val box: TextBox, public val hint: String = "") : DialogControl(key, label)
++    public class Line(key: String, label: String, public val box: TextBox, public val hint: String = "", public val secret: Boolean = false) : DialogControl(key, label)
+ 
+     /**
+@@ -135,4 +135,6 @@
+     override fun editBox(): TextBox? = (current as? DialogControl.Line)?.box
+ 
++    internal val secret: Boolean get() = (current as? DialogControl.Line)?.secret == true
++
+     override fun editBoxes(): List<TextBox> = controls.filterIsInstance<DialogControl.Line>().map { it.box }
+ 
+@@ -144,4 +146,11 @@
+         get() {
+             val control = current ?: return Rendered("")
++            if (control is DialogControl.Line && control.secret) {
++                val shown = control.box.line.shown()
++                val count = shown.cells.size
++                val status = if (count == 0) "empty" else "hidden, $count cells"
++                val masked = line(ControlRole.EDIT_BOX, status, "*".repeat(count), label = control.label)
++                return readings.read(masked).rendered(ByteArray(count) { 0x3f }, shown.cursor)
++            }
+             val reading = readings.read(lineOf(control))
+             if (control is DialogControl.Line) {
+@@ -307,5 +316,5 @@
+         get() = fields.map { field ->
+             when (field) {
+-                is Field.Line -> DialogControl.Line(field.key, field.label, boxes.getValue(field.key), field.hint)
++                is Field.Line -> DialogControl.Line(field.key, field.label, boxes.getValue(field.key), field.hint, field.secret)
+                 is Field.Choice -> DialogControl.Choice(field.key, field.label, field.options, choices.getValue(field.key))
+                 is Field.Check -> DialogControl.Check(field.key, field.label, checks.getValue(field.key))
+--- a/kotlin/dev/emassey0135/braillesense/ui/Screens.kt
++++ b/kotlin/dev/emassey0135/braillesense/ui/Screens.kt
+@@ -135,3 +135,5 @@
+         /** Whether Enter starts a new line in it rather than confirming the form. */
+         public val multiLine: Boolean = false,
++        /** Mask braille, speech, echo, copy and selection reading for a single-line secret. */
++        public val secret: Boolean = false,
+     ) : Field(key, label)

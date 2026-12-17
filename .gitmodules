@@ -1,0 +1,3 @@
+[submodule "braillesense-sdk"]
+	path = braillesense-sdk
+	url = https://github.com/emassey0135/braillesense-sdk.git

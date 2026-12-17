@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The optional SDK foreground helpers are unused in this app. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <queries>
+        <package android:name="com.extra.han.switchboard" />
+        <package android:name="com.jawon.han.filemanager" />
+        <package android:name="com.jawon.han.media.player" />
+    </queries>
+    <application
+        android:allowBackup="false"
+        android:label="Astra Drives"
+        android:theme="@android:style/Theme.DeviceDefault">
+        <!-- The device's launcher lists com.extra.han.* apps in its Programs menu. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".OpenAstra" android:exported="false" />
+        <activity android:name=".OpenFlash" android:exported="false" />
+        <activity android:name=".OpenSD" android:exported="false" />
+        <activity android:name=".OpenNetwork" android:exported="false" />
+        <activity android:name=".OpenMounted" android:exported="false" />
+        <service android:name=".ShareService" android:exported="false"
+            android:stopWithTask="false" android:foregroundServiceType="connectedDevice" />
+    </application>
+</manifest>
