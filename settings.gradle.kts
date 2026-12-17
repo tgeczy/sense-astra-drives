@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "astra-drives"
+rootProject.name = "sense6-astra-drives"
 include(":app", ":sdk")
