@@ -85,7 +85,8 @@ class DeviceTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             device.script("unknown")
 
-    def sandbox(self, step, scratch=False, model="H632B", mini=False, expected_status=0):
+    def sandbox(self, step, scratch=False, model="H632B", mini=False, expected_status=0,
+                bs7=False, api=31, missing_activity=False):
         bash = shutil.which("bash")
         if os.name == "nt":
             bash = os.environ.get("ASTRA_TEST_BASH")
@@ -93,16 +94,37 @@ class DeviceTests(unittest.TestCase):
             self.skipTest("Set ASTRA_TEST_BASH to Git Bash on Windows or install Bash on Unix")
         # Run the installer in a temporary directory with simulated Android
         # facilities. Override process and mount operations, never use su or adb.
-        data = device.script(step, scratch, mini, self.hashes).decode()
+        data = device.script(step, scratch, mini, self.hashes, bs7).decode()
         mocks = r'''
 home=$PWD
 base="$home/public"
 boot="$home/boot.sh"
-platform() { model=MODEL; }
-preflight() { check_boot; }
-owner() { echo 12345; }
+platform() { select_profile MODEL API_LEVEL; }
+preflight() { check_features; check_clients; check_boot; }
+owner() {
+    echo "$1" >>"$home/clients"
+    case "$1" in
+        "$ui") echo 12345 ;;
+        "$fm") echo 12346 ;;
+        "$mp") echo 12347 ;;
+        "$note") echo 12348 ;;
+        "$word") echo 12349 ;;
+        *) return 1 ;;
+    esac
+}
 apk_digest() { echo APK_SHA; }
-cmd() { return 1; }
+cmd() {
+    [ "$2" = resolve-activity ] || return 1
+    case "$7" in
+        com.jawon.han.filemanager/.DiskListActivity|com.jawon.han.filemanager/.FileListActivity)
+            echo "$7" ;;
+        com.selvashc.filemanager/.RootActivity)
+            echo "com.selvashc.filemanager/com.selvashc.filemanager.RootActivity" ;;
+        com.selvashc.filemanager/.picker.PickerActivity)
+            if [ MISSING = yes ]; then echo "No activity found"; else echo "$7"; fi ;;
+        *) return 1 ;;
+    esac
+}
 valid_worker() { return 1; }
 active() { return 1; }
 pidof() { return 1; }
@@ -116,7 +138,9 @@ start_worker() {
 }
 kill() { fail "unexpected signal"; }
 '''
-        mocks = mocks.replace("MODEL", model).replace("APK_SHA", self.hashes["out/AstraDrives.apk"])
+        mocks = mocks.replace("MODEL", model).replace("API_LEVEL", str(api))
+        mocks = mocks.replace("MISSING", "yes" if missing_activity else "no")
+        mocks = mocks.replace("APK_SHA", self.hashes["out/AstraDrives.apk"])
         data = data.replace("astra_manage() {", mocks + "\nastra_manage() {")
         data = data.replace("/system/bin/sh -n incoming", "bash -n incoming").replace("    cd /\n", '    cd "$home"\n')
         result = subprocess.run([bash, "--noprofile", "--norc"], input=data.encode(), cwd=self.root,
@@ -154,6 +178,69 @@ kill() { fail "unexpected signal"; }
     def test_mini_requires_explicit_opt_in(self):
         self.sandbox("before", model="H620B", expected_status=1)
         self.sandbox("before", model="H620B", mini=True)
+
+    def test_bs7_network_lifecycle(self):
+        for model in ("H732B", "H740B"):
+            with self.subTest(model=model):
+                args = {"model":model, "api":35}
+                self.sandbox("check", **args)
+                self.sandbox("before", bs7=True, **args)
+                self.sandbox("after", bs7=True, **args)
+                base = self.root / "public"
+                self.assertEqual((base / "model").read_text().strip(), model)
+                self.assertEqual((base / "owners").read_text().split(), ["12345","12346","12347","12348","12349"])
+                self.assertEqual((self.root / "clients").read_text().splitlines()[-5:], [
+                    "com.extra.han.astradrives", "com.selvashc.filemanager", "com.selvashc.media.player",
+                    "com.selvashc.notepad", "com.selvashc.office.word"])
+                self.assertTrue((base / "ready").is_file())
+                self.assertFalse((base / "scratch").exists())
+                self.assertNotIn("mount prepare", (self.root / "invocations").read_text())
+                self.sandbox("disable", **args)
+                self.sandbox("enable", **args)
+                self.sandbox("remove", **args)
+                self.assertFalse(base.exists())
+
+    def test_bs7_rejects_unsafe_combinations(self):
+        for model in ("H732B", "H740B"):
+            self.sandbox("before", model=model, api=35, bs7=True, missing_activity=True, expected_status=1)
+            self.sandbox("before", model=model, api=35, expected_status=1)
+            self.sandbox("before", model=model, api=35, mini=True, expected_status=1)
+            self.sandbox("before", model=model, api=31, bs7=True, expected_status=1)
+            self.sandbox("check", model=model, api=35, scratch=True, expected_status=1)
+            self.sandbox("after", model=model, api=35, scratch=True, bs7=True, expected_status=1)
+        self.sandbox("before", model="H632B", bs7=True, expected_status=1)
+        self.sandbox("before", model="Other", api=35, bs7=True, expected_status=1)
+        self.assertFalse((self.root / "public").exists())
+
+    def test_real_shell_activity_selection(self):
+        bash = os.environ.get("ASTRA_TEST_BASH") if os.name == "nt" else shutil.which("bash")
+        if not bash:
+            self.skipTest("Set ASTRA_TEST_BASH on Windows or install Bash on Unix")
+        common = (self.root / "helper/common.sh").read_text()
+        result = subprocess.run([bash, "--noprofile", "--norc"], input=common + r'''
+set -eu
+am() { echo "$*"; }
+select_profile H632B 31
+echo "mResumedActivity: ActivityRecord{abc u0 $ui/.OpenNetwork t51}" | foreground OpenNetwork
+focus_folder /storage/emulated/0/AstraNetwork
+select_profile H732B 35
+echo "topResumedActivity=ActivityRecord{abc u0 $ui/.OpenNetwork t51}" | foreground OpenNetwork
+echo "ResumedActivity: ActivityRecord{abc u0 $ui/$ui.OpenMounted t3}" | foreground OpenMounted
+if echo "LastResumedActivity: ActivityRecord{abc u0 $ui/.OpenNetwork t3}" | foreground OpenNetwork; then exit 2; fi
+if echo "ResumedActivity: ActivityRecord{abc u0 $ui/.OpenNetwork2 t3}" | foreground OpenNetwork; then exit 3; fi
+if printf "%s\n" "ResumedActivity: ActivityRecord{abc u0 $ui/.OpenNetwork t3}" \
+    "topResumedActivity=ActivityRecord{abc u0 other.app/.Activity t8}" | foreground OpenNetwork; then exit 4; fi
+if focus_folder /storage/emulated/0/AstraDisk; then exit 5; fi
+if focus_folder /storage/emulated/0/AstraNetwork/not-a-destination; then exit 6; fi
+focus_folder /storage/emulated/0/AstraNetwork
+''', cwd=self.root, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "start -W --activity-clear-top -n com.jawon.han.filemanager/.FileListActivity "
+            "--es parent_path /storage/emulated/0/AstraNetwork",
+            "start -W --activity-single-top --activity-clear-top -n com.selvashc.filemanager/.RootActivity "
+            "--es search_file /storage/emulated/0/AstraNetwork",
+        ])
 
 
 if __name__ == "__main__":

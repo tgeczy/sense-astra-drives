@@ -2,13 +2,58 @@
 base=/data/adb/astradrives
 boot=/data/adb/service.d/92-astradrives.sh
 ui=com.extra.han.astradrives
-fm=com.jawon.han.filemanager
-mp=com.jawon.han.media.player
-note=com.selvashc.han.hannotepad
-word=com.selvas.office.word
 umask 077
 
 fail() { echo "$*" >&2; exit 1; }
+select_profile() {
+    model=$1
+    note_extra=
+    case "$model/$2" in
+        H632B/31|H620B/31)
+            family=6
+            fm=com.jawon.han.filemanager
+            mp=com.jawon.han.media.player
+            note=com.selvashc.han.hannotepad
+            word=com.selvas.office.word
+            entry=$fm/.DiskListActivity
+            ;;
+        H732B/35|H740B/35)
+            family=7
+            fm=com.selvashc.filemanager
+            mp=com.selvashc.media.player
+            note=com.selvashc.notepad
+            note_extra=com.selvashc.notepad.newprocess
+            word=com.selvashc.office.word
+            entry=$fm/.RootActivity
+            ;;
+        *) fail "Expected H632B or H620B on API 31, or H732B or H740B on API 35." ;;
+    esac
+}
+foreground() {
+    # Different Android releases label the current activity differently.
+    # Match a complete component, never a substring or LastResumedActivity.
+    awk -v pkg="$ui" -v dest="$1" '
+        $1 == "mResumedActivity:" || $1 ~ /^topResumedActivity=ActivityRecord[{]/ || $1 == "ResumedActivity:" {
+            matches = 0
+            for (i=2; i<=NF; i++) {
+                if ($i == pkg "/." dest || $i == pkg "/" pkg "." dest) matches=1
+            }
+            if ($1 ~ /^topResumedActivity=/) { top=1; topMatches=matches }
+            else if (matches) matched=1
+        }
+        END {exit !(top ? topMatches : matched)}
+    '
+}
+focus_folder() {
+    # Paths are chosen by the helper, never taken from logcat or a share.
+    case "$family$1" in
+        7/storage/emulated/0/AstraNetwork)
+            am start -W --activity-single-top --activity-clear-top -n "$entry" --es search_file "$1" </dev/null ;;
+        6/storage/emulated/0|6/storage/0|6/storage/emulated/0/AstraDisk|6/storage/emulated/0/AstraNetwork)
+            am start -W --activity-clear-top -n "$fm/.FileListActivity" --es parent_path "$1" </dev/null ;;
+        *) return 1 ;;
+    esac
+}
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 ours() {
     [ -d "$base" ] && [ ! -L "$base" ] &&

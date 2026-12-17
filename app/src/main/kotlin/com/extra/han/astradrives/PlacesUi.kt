@@ -63,7 +63,10 @@ internal class PlacesUi(
     private fun button(id:String, name:String, letter:Char?=null, action:()->Unit) =
         Item(id,name,open=action,role=ControlRole.BUTTON,letter=letter)
     private fun help() {
-        val lines = listOf(
+        val lines = listOfNotNull(
+            if (deviceProfile == SenseProfile.SEVEN)
+                "BrailleSense 7 preview. Press Enter on AstraNetwork, or find it under Flashdisk in File Manager."
+            else null,
             "Space 1 and Space 4 move through saved places. Enter opens a place.",
             "Tab, F3 or Space 4 5 moves to Discover shares, Add, and the other buttons.",
             "Discover shares checks local announcements and saved guest servers. Add quiet servers under Discovery servers.",

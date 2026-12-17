@@ -120,11 +120,29 @@ public final class DiskCheck {
         rejected(()->new SmbShare("example.invalid","lab",null,"user","",true,false));
         rejected(()->new SmbShare("example.invalid","lab",null,null,null,true,true));
     }
+    private static void profiles() throws Exception {
+        for(String model:new String[]{"H632B","H620B"}) {
+            SenseProfile p=SenseProfile.forDevice(model,31);
+            require(p.fileManager.equals("com.jawon.han.filemanager"),"BS6 File Manager");
+            require(p.entryPoint.equals("com.jawon.han.filemanager.DiskListActivity"),"BS6 entry point");
+            require(p.player.equals("com.jawon.han.media.player"),"BS6 player");
+            rejected(()->SenseProfile.forDevice(model,35));
+        }
+        for(String model:new String[]{"H732B","H740B"}) {
+            SenseProfile p=SenseProfile.forDevice(model,35);
+            require(p.fileManager.equals("com.selvashc.filemanager"),"BS7 File Manager");
+            require(p.entryPoint.equals("com.selvashc.filemanager.RootActivity"),"BS7 entry point");
+            require(p.player.equals("com.selvashc.media.player"),"BS7 player");
+            rejected(()->SenseProfile.forDevice(model,31));
+        }
+        rejected(()->SenseProfile.forDevice("Unknown",35));
+    }
     public static void main(String[] args)throws Exception{
+        profiles();
         paths();
         frames(false);
         frames(true);
         readOnlyClientOnWritableShare();
-        System.out.println("Passed "+checks+" checks on share paths, read-only access and FUSE replies.");
+        System.out.println("Passed "+checks+" checks on models, share paths, read-only access and FUSE replies.");
     }
 }

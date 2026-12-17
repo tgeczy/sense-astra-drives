@@ -23,18 +23,15 @@
 #include "wifi.h"
 
 #include "identities.h"
+#include "mountinfo.h"
 #define SOCKET_NAME APP ".net.v1"
-#define PARENT "/storage/emulated/0"
-#define LEAF "AstraNetwork"
-#define TARGET PARENT "/" LEAF
-#define SRC "AstraNetwork"
 #define LIMIT (256*1024)
 #define PRIVATE BASEDIR "/.network"
 #define VIEWLOCK BASEDIR "/view.lock"
 struct client {uid_t uid; const char *name;};
-static struct client clients[]={
-    { 0, FM }, {0, MP}, {0, NOTE}, {0, WORD}
-};
+// One primary process per stock client, plus BS7 Notepad's second window.
+static struct client clients[OWNER_COUNT];
+static size_t client_count;
 static volatile sig_atomic_t quitting;
 static void quit(int sig) { (void)sig; quitting=1; }
 static int check_proc(int pid,uid_t uid,const char *name) {
@@ -92,14 +89,8 @@ static int connect_ui(void){
 static int target_status(void) {
     FILE *f=fopen("/proc/self/mountinfo","re");
     if(!f)return -1;
-    char buf[4096];int priv=0,result=0;
-    while(fgets(buf,sizeof(buf),f)){
-        char *type=strstr(buf," - ");
-        if(!type)continue;
-        if(strstr(buf," /storage/emulated ") && !strstr(buf," shared:") && strstr(type," - fuse "))priv=1;
-        if(strstr(buf," " TARGET " "))result=strstr(type," - fuse " SRC " ")?1:-1;
-    }
-    fclose(f);return priv?result:-1;
+    int result=network_target(f);
+    fclose(f);return result;
 }
 static int private_status(void) {
     FILE *f=fopen("/proc/self/mountinfo","re");
@@ -141,7 +132,7 @@ static int view(int pid) {
     if(viewlock()<0 || private_status()!=1)return 1;
     int ns=-1,readonly=1,created=0;
     ino_t ino=0;
-    for(size_t i=0;i<sizeof(clients)/sizeof(clients[0]);i++){
+    for(size_t i=0;i<client_count;i++){
         ns=appns(pid,clients[i].uid,clients[i].name,&ino);
         if(ns>=0){readonly=i!=0;break;}
     }
@@ -169,7 +160,7 @@ static void unbind_all(int home) {
         char path[65];struct stat st;
         snprintf(path,sizeof(path),"/proc/%d",pid);
         if(stat(path,&st))continue;
-        for(size_t i=0;i<sizeof(clients)/sizeof(clients[0]);i++){
+        for(size_t i=0;i<client_count;i++){
             if(!app_uid(clients[i].uid) || st.st_uid!=clients[i].uid)continue;
             ino_t ino;
             int ns=appns(pid,clients[i].uid,clients[i].name,&ino);
@@ -230,14 +221,17 @@ int main(int argc,char **argv) {
     if(!load_owners())return 1;
     if(!strcmp(argv[1],"verify") && !strcmp(argv[2],"owners"))return 0;
     if(!access(BASEDIR "/disabled",F_OK) || errno!=ENOENT)return 1;
-    for(size_t i=0;i<sizeof(clients)/sizeof(clients[0]);i++) clients[i].uid=owners[FM_ID+i];
+    for(size_t i=FM_ID;i<OWNER_COUNT;i++)
+        clients[client_count++]=(struct client){owners[i],names[i]};
+    if(names==bs7_names && owners[NOTE_ID])
+        clients[client_count++]=(struct client){owners[NOTE_ID],"com.selvashc.notepad.newprocess"};
     struct sigaction action={.sa_handler=quit};
     sigaction(SIGHUP,&action,NULL);sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);
     signal(SIGPIPE,SIG_IGN);
     int pid=atoi(argv[1]),status=1,created=0,mounted=0,fuse=-1,target=-1;
     if(!strcmp(argv[2],"view"))return view(pid);
     ino_t ino=0;
-    int ns=appns(pid,owners[FM_ID],FM,&ino);
+    int ns=appns(pid,owners[FM_ID],names[FM_ID],&ino);
     if(ns<0)return 1;
     if(!strcmp(argv[2],"status"))return setns(ns,CLONE_NEWNS)||target_status()!=1;
     if(strcmp(argv[2],"attach"))return 1;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage Astra Drives on an already rooted BrailleSense 6 over ADB."""
+"""Manage Astra Drives on an already rooted BrailleSense over ADB."""
 from __future__ import annotations
 
 import argparse
@@ -50,8 +50,8 @@ def stage(hashes):
         yield f"mv -f incoming {target}"
 
 
-def script(action, scratch=False, mini=False, hashes=None):
-    lines = ["set -eu", f"scratch={int(scratch)}", f"allow_mini={int(mini)}"]
+def script(action, scratch=False, mini=False, hashes=None, bs7=False):
+    lines = ["set -eu", f"scratch={int(scratch)}", f"allow_mini={int(mini)}", f"allow_bs7={int(bs7)}"]
     for name in ("common.sh", "control.sh"):
         lines.append((ROOT / "helper" / name).read_text(encoding="utf-8"))
     # Parse the entire payload before starting. Give package tools an empty
@@ -105,12 +105,12 @@ def run(cmd, data=None):
     require(result.returncode == 0, "Device command failed. Read the message above before retrying.")
 
 
-def manage(action, serial=None, scratch=False, mini=False):
+def manage(action, serial=None, scratch=False, mini=False, bs7=False):
     hashes = load_build(scratch) if action == "install" else None
     cmd = choose_device(find_adb(), serial)
 
     def send(step):
-        run([*cmd, "shell", "-T", "su", "-mm", "-c", "sh"], script(step, scratch, mini, hashes))
+        run([*cmd, "shell", "-T", "su", "-mm", "-c", "sh"], script(step, scratch, mini, hashes, bs7))
 
     if action == "install":
         send("before")
@@ -125,13 +125,17 @@ def main():
     parser.add_argument("action", choices=["check", "install", "status", "disconnect", "disable", "enable", "remove"])
     parser.add_argument("--serial", help="Choose an authorized ADB device when more than one is attached")
     parser.add_argument("--scratch", action="store_true", help="Check or install the optional Selvas scratch area")
-    parser.add_argument("--allow-mini", action="store_true", help="Allow installation on an untested H620B")
+    models = parser.add_mutually_exclusive_group()
+    models.add_argument("--allow-mini", action="store_true", help="Allow installation on an untested H620B")
+    models.add_argument("--allow-bs7", action="store_true", help="Install experimental network support on H732B or H740B")
     args = parser.parse_args()
     if args.scratch and args.action not in ("check", "install"):
         parser.error("--scratch only applies to check and install.")
-    if args.allow_mini and args.action != "install":
-        parser.error("--allow-mini only applies to install.")
-    manage(args.action, args.serial, args.scratch, args.allow_mini)
+    if (args.allow_mini or args.allow_bs7) and args.action != "install":
+        parser.error("Model opt-ins only apply to install.")
+    if args.allow_bs7 and args.scratch:
+        parser.error("BS7 supports network places only. Omit --scratch.")
+    manage(args.action, args.serial, args.scratch, args.allow_mini, args.allow_bs7)
 
 
 if __name__ == "__main__":

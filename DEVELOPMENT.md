@@ -40,9 +40,11 @@ python build.py --test-only
 python build.py
 ```
 
-The Python tests simulate ADB selection and failures. The shell lifecycle tests run with fake binaries inside a temporary directory and mock Android services and mount operations. They use Bash and standard Unix tools. On Windows set `ASTRA_TEST_BASH` to the Git Bash executable to include those tests. Without Bash they are skipped. None of these tests requires a device or root.
+The Python tests simulate ADB selection, both firmware profiles, activity dispatch and failure handling. The shell lifecycle tests run with fake binaries inside a temporary directory and mock Android services and mount operations. They use Bash and standard Unix tools. On Windows set `ASTRA_TEST_BASH` to the Git Bash executable to include those tests. Without Bash they are skipped. None of these tests requires a device or root.
 
 `--test-only` runs the JVM path and FUSE checks using the JDK and verified Maven dependencies. A full build also runs those checks. To compare the table modes, repeat the build with `--switchboard` and `--liblouis` separately. Each full build replaces `out/install.json` and the installable files in `out`. The build never connects to ADB.
+
+With a host C compiler, run `cc -std=c11 tests/mountinfo.c -o out/mountinfo-test` and then `out/mountinfo-test` to check synthetic storage layouts. On Windows, `zig cc -std=c11 tests/mountinfo.c -o out/mountinfo-test.exe` and `out/mountinfo-test.exe` work too. The tests cover the closest Flashdisk mount, shared propagation, conflicting folders and malformed input. They never perform a mount.
 
 To change the pinned SDK, update the gitlink and the revision in `build.py` together. Review the SDK's license and notices and rebase the patch on its `src/main` tree. The build exports the pinned tree into a temporary directory and applies `sdk/bs6.patch` there. Working tree edits inside the submodule have no effect on the exported sources.
 
@@ -58,9 +60,9 @@ Report the results separately for the device, firmware, table mode and features 
 
 ## BrailleSense 7 porting notes
 
-**The installer currently refuses BS7 devices.** These observations come from the 32-cell H732B English firmware, build 85312, Android 15 API 35. We have no hardware results for either BS7 model. Check the 40-cell H740B independently.
+**Experimental network support is available with `python device.py install --allow-bs7`.** The [BS7 test steps](README.md#testing-on-a-bs7) cover the same APK on both models. We examined 32-cell H732B English firmware build 85312 on Android 15 API 35. There are no hardware results yet. The 40-cell H740B uses the same profile pending independent testing.
 
-The [pinned BrailleSense SDK](https://github.com/emassey0135/braillesense-sdk/tree/6b4b028bbd494919d5f20e2f4243017de4ffc6cc) already targets the 7. The local settings patch keeps its BS7 provider for other models. The SMB client and braille UI are good candidates for reuse. The H732B kernel configuration includes FUSE and namespaces. Those options alone don't establish permission to mount anything inside a stock app.
+The [pinned BrailleSense SDK](https://github.com/emassey0135/braillesense-sdk/tree/6b4b028bbd494919d5f20e2f4243017de4ffc6cc) already targets the 7. The local settings patch keeps the SDK's original provider on the BS7. Both generations use the same SMB client and braille UI. The H732B kernel configuration includes FUSE and namespaces. Those options alone don't establish permission to mount anything inside a stock app.
 
 | Client | BS6 package | Observed H732B package |
 | --- | --- | --- |
@@ -69,7 +71,7 @@ The [pinned BrailleSense SDK](https://github.com/emassey0135/braillesense-sdk/tr
 | Notepad | `com.selvashc.han.hannotepad` | `com.selvashc.notepad` |
 | Word Processor | `com.selvas.office.word` | `com.selvashc.office.word` |
 
-1. Keep the package names consistent across manifest queries, `MainActivity`, `ShareService`, `helper/common.sh` and `native/identities.h`. Preserve the package owner, peer and namespace checks. A model allowlist change alone leaves the wrong clients selected.
+1. `SenseProfile` selects the File Manager and Media Player for the APK. The installer and worker use `select_profile` in `helper/common.sh`. The native helper checks the device model against the saved selection, package directories and UIDs in `native/identities.h`. The extra BS7 Notepad process `com.selvashc.notepad.newprocess` is allowed a read-only view with the Notepad UID.
 2. The H732B File Manager exports `RootActivity` and `picker.PickerActivity`. The BS6 helper calls `DiskListActivity` and `FileListActivity` with `parent_path`. In the H732B build, `RootActivity` checks an existing `search_file` path, opens its parent and focuses the item. Test whether it can focus the mounted folder for the user to open with Enter. The separate picker returns a selection to its caller. Test cold launch, an already open File Manager, and each client's own Open dialog.
-3. Start with a disposable **read-only network place** on an independently rooted test unit. Confirm the Android 15 event log format, foreground activity checks, app process names, mount propagation, SELinux access and disconnect behavior. Verify the same folder is visible in each intended client and absent from unrelated apps. Check notification and foreground-service behavior on hardware.
-4. Leave scratch off. The firmware's init rules mount and unmount the Selvas volume on changes to `sys.selvas.mount`. We haven't established when the volume is available or whether vendor tools expect exclusive use. Never force it to stay mounted for a porting test. The [storage warnings](README.md) still apply.
+3. The H732B framework logs the full activity class in `wm_on_resume_called`. The helper also checks Android 15's `topResumedActivity` before acting. Confirm the live event format, app process names, mount propagation, SELinux access and disconnect behavior on an independently rooted test unit using a disposable **read-only network place**. Verify the same folder is visible in each intended client and absent from unrelated apps. Check notification and foreground-service behavior on hardware.
+4. Scratch is disabled in the BS7 UI, installer, boot worker and native helper. The firmware's init rules mount and unmount the Selvas volume on changes to `sys.selvas.mount`. We haven't established when the volume is available or whether vendor tools expect exclusive use. Never force it to stay mounted for a porting test. The [storage warnings](README.md) still apply.

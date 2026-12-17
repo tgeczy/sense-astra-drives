@@ -2,34 +2,35 @@
 set -u
 cd /data/adb/astradrives || exit 1
 . ./common.sh
-ours && [ "$(getprop ro.product.model)" = "$(cat model)" ] || exit 1
-[ "$(getprop ro.build.version.sdk)" = 31 ] || exit 1
+select_profile "$(getprop ro.product.model)" "$(getprop ro.build.version.sdk)"
+ours && [ "$model" = "$(cat model)" ] || exit 1
+[ "$family" = 6 ] || [ ! -e scratch ] || exit 1
 dest=/storage/emulated/0/AstraDisk
 attach() {
-    [ ! -e disabled ] && [ -f scratch ] || return 1
+    [ "$family" = 6 ] && [ ! -e disabled ] && [ -f scratch ] || return 1
     p=$(pidof "$1") || return 1
     grep -q ' /mnt/selvas ext4 ' /proc/mounts || return 1
     ./mount "$p" attach
 }
 network_view() {
-    [ -s net.pid ] && [ ! -e disabled ] && [ -x ./netmount ] || return 0
+    [ -n "$1" ] && [ -s net.pid ] && [ ! -e disabled ] && [ -x ./netmount ] || return 0
     n=$(pidof "$1") || return 0
     ./netmount "$n" view
 }
 open_drive() {
     case "$2" in
-        OpenAstra) [ -f scratch ] || return; path=$dest ;;
-        OpenFlash) path=/storage/emulated/0 ;;
-        OpenSD) path=/storage/0; [ -d "$path" ] || return ;;
+        OpenAstra) [ "$family" = 6 ] && [ -f scratch ] || return; path=$dest ;;
+        OpenFlash) [ "$family" = 6 ] || return; path=/storage/emulated/0 ;;
+        OpenSD) [ "$family" = 6 ] || return; path=/storage/0; [ -d "$path" ] || return ;;
         OpenNetwork|OpenMounted) path=/storage/emulated/0/AstraNetwork ;;
         *) return ;;
     esac
     [ "$(stat -c %u /proc/$1 2>/dev/null)" = "$ui_uid" ] || return
     [ "$(tr -d '\000' </proc/$1/cmdline)" = "$ui" ] || return
-    dumpsys activity activities | grep 'mResumedActivity:' | grep -F "$ui/.$2 " >/dev/null || return
+    dumpsys activity activities | foreground "$2" || return
     trusted_ui || return
     if ! pidof "$fm" >/dev/null; then
-        echo | am start -W -n "$fm/.DiskListActivity" 2>&1 | grep -Ei "error|failed|exception" || :
+        am start -W -n "$entry" </dev/null 2>&1 | grep -Ei "error|failed|exception" || :
     fi
     if [ "$path" = "$dest" ]; then attach "$fm" || return; fi
     if [ "$path" = /storage/emulated/0/AstraNetwork ]; then
@@ -53,14 +54,14 @@ open_drive() {
             fi
             network_view "$mp"
             network_view "$note"
+            network_view "$note_extra"
             network_view "$word"
         else
             network_view "$fm"
         fi
         ./netmount "$fpid" status || return
     fi
-    # Replace the previous drive root instead of accumulating stale FileListActivity instances.
-    echo | am start -W --activity-clear-top -n "$fm/.FileListActivity" --es parent_path "$path" 2>&1 | grep -Ei "error|failed|exception" || :
+    focus_folder "$path" 2>&1 | grep -Ei "error|failed|exception" || :
 }
 {
 flock -n 9 || exit 0
@@ -96,7 +97,8 @@ while read -r line; do
     case "$line" in
       *am_proc_start*",$fm_uid,$fm,"*|*wm_on_resume_called*",$fm."*) attach "$fm"; network_view "$fm" ;;
       *am_proc_start*",$mp_uid,$mp,"*|*wm_on_resume_called*",$mp."*) attach "$mp"; network_view "$mp" ;;
-      *am_proc_start*",$note_uid,$note,"*|*wm_on_resume_called*",$note."*) network_view "$note" ;;
+      *am_proc_start*",$note_uid,$note,"*|*am_proc_start*",$note_uid,$note_extra,"*|*wm_on_resume_called*",$note."*)
+        network_view "$note"; network_view "$note_extra" ;;
       *am_proc_start*",$word_uid,$word,"*|*wm_on_resume_called*",$word."*) network_view "$word" ;;
       *wm_on_resume_called*",$ui.Open"*)
         proc=${line#*\(}; proc=${proc%%\)*}; proc=${proc##* }

@@ -53,7 +53,7 @@ static int private_flash(void) {
 
 int main(int argc, char **argv) {
     int prepare = argc == 2 && !strcmp(argv[1], "prepare");
-    CHECK(getuid() == 0 && (prepare || argc == 3) && load_owners());
+    CHECK(getuid() == 0 && (prepare || argc == 3) && load_owners() && names == bs6_names);
     int detach = !prepare && !strcmp(argv[2], "detach");
     int status = !prepare && !strcmp(argv[2], "status");
     CHECK(prepare || detach || status || !strcmp(argv[2], "attach"));
@@ -91,8 +91,8 @@ int main(int argc, char **argv) {
     CHECK(ns >= 0 && !fstat(ns, &parent) && !stat("/proc/1/ns/mnt", &init) && parent.st_ino != init.st_ino);
     int cmd = openat(process, "cmdline", O_RDONLY | O_CLOEXEC);
     CHECK(cmd >= 0 && read(cmd, name, sizeof name - 1) > 0);
-    int player = !strcmp(name, MP) && proc.st_uid == owners[MP_ID];
-    CHECK(player || (!strcmp(name, FM) && proc.st_uid == owners[FM_ID]));
+    int player = !strcmp(name, names[MP_ID]) && proc.st_uid == owners[MP_ID];
+    CHECK(player || (!strcmp(name, names[FM_ID]) && proc.st_uid == owners[FM_ID]));
     CHECK(!setns(ns, CLONE_NEWNS) && private_flash());
     // Linux requires both sides of a bind mount in the current namespace.
     // Reopen the source there and check that it is still the same directory.

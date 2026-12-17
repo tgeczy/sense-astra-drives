@@ -9,8 +9,8 @@ android {
         applicationId = "com.extra.han.astradrives"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         buildConfigField("boolean", "SCRATCH", (providers.gradleProperty("astraScratch").orNull == "true").toString())
         ndk { abiFilters += listOf("arm64-v8a") }
     }

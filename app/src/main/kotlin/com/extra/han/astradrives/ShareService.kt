@@ -130,8 +130,9 @@ class ShareService : Service() {
             conn.active()
             val login=conn.login
             conn.login=null
-            val fm = packageManager.getPackageUid("com.jawon.han.filemanager", 0)
-            val player = packageManager.getPackageUid("com.jawon.han.media.player", 0)
+            val profile = deviceProfile
+            val fm = packageManager.getPackageUid(profile.fileManager, 0)
+            val player = packageManager.getPackageUid(profile.player, 0)
             val share=lan.connect(applicationContext,conn.place,login)
             NetworkDisk(share, fm, player).use { disk ->
                 share.check()
