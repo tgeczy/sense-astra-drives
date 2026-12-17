@@ -58,7 +58,8 @@ public final class NetworkDisk implements AutoCloseable {
     private boolean initialized;
     private int networkFailures;
     public NetworkDisk(SmbShare smb,int fileManagerUid,int playerUid){
-        if(fileManagerUid<10000 || playerUid<10000 || fileManagerUid==playerUid)
+        if(fileManagerUid<10000 || fileManagerUid>=20000 || playerUid<10000 || playerUid>=20000 ||
+                fileManagerUid==playerUid)
             throw new IllegalArgumentException("Unexpected Selvas app identities");
         this.fileManagerUid=fileManagerUid;
         this.playerUid=playerUid;
@@ -196,6 +197,18 @@ public final class NetworkDisk implements AutoCloseable {
     }
     private void request(int op,long id) throws IOException {
         if(!initialized && op!=INIT)throw new Err(71);
+        // Enforce read-only access even if another app receives a writable
+        // descriptor. Offset 24 is the kernel-supplied uid in fuse_in_header.
+        if(in.getInt(24)!=fileManagerUid) {
+            switch(op) {
+                case WRITE:case SETATTR:case CREATE:case MKDIR:case MKNOD:
+                case UNLINK:case RMDIR:case RENAME:case RENAME2:
+                    throw new Err(30);
+                case OPEN:
+                    if((in.getInt(40)&3)!=0)throw new Err(30);
+                    break;
+            }
+        }
         switch(op) {
             case INIT:{
                 int major=in.getInt(),minor=in.getInt(),ahead=in.getInt(),flags=in.getInt();

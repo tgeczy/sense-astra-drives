@@ -28,8 +28,11 @@ public final class DiskCheck {
         return bytes(16).putInt(7).putInt(29).putInt(262144).putInt(0xffff).array();
     }
     private static void frame(ByteArrayOutputStream sink,long unique,int op,long node,byte[] body) throws IOException {
+        frame(sink,unique,op,node,body,12345);
+    }
+    private static void frame(ByteArrayOutputStream sink,long unique,int op,long node,byte[] body,int caller) throws IOException {
         sink.write(bytes(40).putInt(40+body.length).putInt(op).putLong(unique).putLong(node)
-            .putInt(12345).putInt(12345).putInt(2024).putInt(0).array());
+            .putInt(caller).putInt(caller).putInt(2024).putInt(0).array());
         sink.write(body);
     }
     private static byte[] name(String value) {
@@ -83,6 +86,28 @@ public final class DiskCheck {
         reply(output,20,0);
         require(!output.hasRemaining(),"extra response after unmount");
     }
+    private static void readOnlyClientOnWritableShare() throws Exception {
+        ByteArrayOutputStream wire=new ByteArrayOutputStream();
+        wire.write(bytes(4).putInt(1).array());
+        frame(wire,1,26,0,init());
+        wire.write(new byte[4]);
+        int[] mutations={4,8,9,10,11,12,14,16,35,45};
+        int n=2;
+        for(int caller:new int[]{12346,12347,0}){
+            for(int op:mutations)frame(wire,n++,op,1,bytes(40).putInt(2).array(),caller);
+        }
+        frame(wire,n,38,0,new byte[0]);
+        ByteArrayOutputStream sink=new ByteArrayOutputStream();
+        try(NetworkDisk disk=new NetworkDisk(new SmbShare("example.invalid","Demo",null,null,null,false,true),12345,12346)){
+            disk.run(new ByteArrayInputStream(wire.toByteArray()),sink,()->{});
+        }
+        ByteBuffer output=ByteBuffer.wrap(sink.toByteArray()).order(ByteOrder.LITTLE_ENDIAN);
+        require(output.get()=='W',"writable share handshake");
+        reply(output,1,0);
+        for(int i=2;i<n;i++)reply(output,i,-30);
+        reply(output,n,0);
+        require(!output.hasRemaining(),"unexpected response after read-only client check");
+    }
     private static void paths()throws Exception {
         for(String path:new String[]{"server/Books","\\\\SERVER\\Books\\","smb://server/Books/","SMB://Server/Books"})
             require(SharePath.parse(path).toString().equals("server/Books"),"path normalization");
@@ -99,6 +124,7 @@ public final class DiskCheck {
         paths();
         frames(false);
         frames(true);
+        readOnlyClientOnWritableShare();
         System.out.println("Passed "+checks+" checks on share paths, read-only access and FUSE replies.");
     }
 }

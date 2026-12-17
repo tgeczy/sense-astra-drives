@@ -94,6 +94,11 @@ int main(int argc, char **argv) {
     int player = !strcmp(name, MP) && proc.st_uid == owners[MP_ID];
     CHECK(player || (!strcmp(name, FM) && proc.st_uid == owners[FM_ID]));
     CHECK(!setns(ns, CLONE_NEWNS) && private_flash());
+    // Linux requires both sides of a bind mount in the current namespace.
+    // Reopen the source there and check that it is still the same directory.
+    int local = open(VOLUME "/" LEAF, flags);
+    CHECK(local >= 0 && !fstat(local, &parent));
+    CHECK(parent.st_dev == src.st_dev && parent.st_ino == src.st_ino);
     int flash = open(FLASH, flags);
     CHECK(flash >= 0 && !fstat(flash, &parent));
     if (!detach && !status && mkdirat(flash, LEAF, 0700)) CHECK(errno == EEXIST);
@@ -105,7 +110,7 @@ int main(int argc, char **argv) {
     if (status || same) return !same;
     CHECK(dest.st_dev == parent.st_dev && empty(target));
     char from[64], to[64];
-    snprintf(from, sizeof from, "/proc/self/fd/%d", source);
+    snprintf(from, sizeof from, "/proc/self/fd/%d", local);
     snprintf(to, sizeof to, "/proc/self/fd/%d", target);
     CHECK(!mount(from, to, NULL, MS_BIND, NULL));
     CHECK(!lstat(DST, &dest) && dest.st_dev == src.st_dev && dest.st_ino == src.st_ino);
