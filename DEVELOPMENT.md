@@ -55,3 +55,21 @@ To change the pinned SDK, update the gitlink and the revision in `build.py` toge
 5. If you explicitly opted into scratch, test one replaceable file. Remove it through Astra Disk while the helper is active. Test disable and enable. Removing the helper must leave unrelated files alone.
 
 Report the results separately for the device, firmware, table mode and features tested. Do not infer Mini support from a successful build.
+
+## BrailleSense 7 porting notes
+
+**The installer currently refuses BS7 devices.** These observations come from the 32-cell H732B English firmware, build 85312, Android 15 API 35. We have no hardware results for either BS7 model. Check the 40-cell H740B independently.
+
+The [pinned BrailleSense SDK](https://github.com/emassey0135/braillesense-sdk/tree/6b4b028bbd494919d5f20e2f4243017de4ffc6cc) already targets the 7. The local settings patch keeps its BS7 provider for other models. The SMB client and braille UI are good candidates for reuse. The H732B kernel configuration includes FUSE and namespaces. Those options alone don't establish permission to mount anything inside a stock app.
+
+| Client | BS6 package | Observed H732B package |
+| --- | --- | --- |
+| File Manager | `com.jawon.han.filemanager` | `com.selvashc.filemanager` |
+| Media Player | `com.jawon.han.media.player` | `com.selvashc.media.player` |
+| Notepad | `com.selvashc.han.hannotepad` | `com.selvashc.notepad` |
+| Word Processor | `com.selvas.office.word` | `com.selvashc.office.word` |
+
+1. Keep the package names consistent across manifest queries, `MainActivity`, `ShareService`, `helper/common.sh` and `native/identities.h`. Preserve the package owner, peer and namespace checks. A model allowlist change alone leaves the wrong clients selected.
+2. The H732B File Manager exports `RootActivity` and `picker.PickerActivity`. The BS6 helper calls `DiskListActivity` and `FileListActivity` with `parent_path`. In the H732B build, `RootActivity` checks an existing `search_file` path, opens its parent and focuses the item. Test whether it can focus the mounted folder for the user to open with Enter. The separate picker returns a selection to its caller. Test cold launch, an already open File Manager, and each client's own Open dialog.
+3. Start with a disposable **read-only network place** on an independently rooted test unit. Confirm the Android 15 event log format, foreground activity checks, app process names, mount propagation, SELinux access and disconnect behavior. Verify the same folder is visible in each intended client and absent from unrelated apps. Check notification and foreground-service behavior on hardware.
+4. Leave scratch off. The firmware's init rules mount and unmount the Selvas volume on changes to `sys.selvas.mount`. We haven't established when the volume is available or whether vendor tools expect exclusive use. Never force it to stay mounted for a porting test. The [storage warnings](README.md) still apply.

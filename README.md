@@ -24,7 +24,7 @@ This is where Magisk helps. A small [startup script](https://topjohnwu.github.io
 
 ## Before you build
 
-- **Hardware** — Full-size 32-cell BrailleSense 6, model `H632B`, Android 12 API 31, arm64, primary user 0. The 20-cell Mini `H620B` is **untested** and requires explicit opt-in. This project doesn't target the BrailleSense 7.
+- **Hardware** — Full-size 32-cell BrailleSense 6, model `H632B`, Android 12 API 31, arm64, primary user 0. The 20-cell Mini `H620B` is **untested** and requires explicit opt-in. The installer does not support the BrailleSense 7. See the [BS7 porting notes](DEVELOPMENT.md#braillesense-7-porting-notes).
 - **On the device** — Working Magisk, `/dev/fuse`, the stock File Manager and Media Player, and USB debugging authorized for a computer you trust. Back up first. Make sure you can recover your device without help from this project.
 - **On the computer** — Git, Python 3.10 or newer, JDK 21, Android SDK platform 37.0, Build Tools 36.0.0, platform-tools and NDK `27.3.13750724`. Android Studio's SDK Manager can install these. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the Android SDK. The build uses the Gradle wrapper in the SDK submodule. No separate Gradle or Python packages are needed.
 - **Network** — Use a trusted local Wi-Fi network with IPv4 and an SMB server on the same subnet. The app doesn't route shares over a VPN or the internet. You don't need a server to build.
