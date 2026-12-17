@@ -39,8 +39,8 @@ Windows with PowerShell was used for development. The scripts also have Linux an
 Clone the repository with the required SDK. GitHub's source ZIP omits the submodule.
 
 ```sh
-git clone --recurse-submodules https://github.com/tgeczy/sense6-astra-drives.git
-cd sense6-astra-drives
+git clone --recurse-submodules https://github.com/tgeczy/sense-astra-drives.git
+cd sense-astra-drives
 ```
 
 If you already cloned without submodules, run `git submodule update --init --recursive` from the project directory. The build applies the BS6 changes to a generated SDK copy under `out`. Your SDK checkout stays unchanged.
